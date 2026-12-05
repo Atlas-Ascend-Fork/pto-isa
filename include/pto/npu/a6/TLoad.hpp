@@ -278,12 +278,12 @@ PTO_INTERNAL void TLoadMxCubeCheckSFractalShape()
                 (GlobalData::staticShape[4] == 2 || GlobalData::staticShape[4] == -1),
             "Fix: GlobalTensor input SFractal is [16,2] when Layout is MX_AZZ or MX_BNN");
     }
-    // HIF4 ZZ2ZZ and NN2NN check SFractal shape: [16,4] (4 bytes per row: interleaved Ea/Eb + Ec)
+    // HIF4 ZZ2ZZ and NN2NN check SFractal shape: [16,2] (2 uint8_t elements per row)
     if constexpr (GlobalData::layout == pto::Layout::HIF4_A_ZZ || GlobalData::layout == pto::Layout::HIF4_B_NN) {
         static_assert(
             (GlobalData::staticShape[3] == 16 || GlobalData::staticShape[3] == -1) &&
-                (GlobalData::staticShape[4] == 4 || GlobalData::staticShape[4] == -1),
-            "Fix: GlobalTensor input SFractal is [16,4] when Layout is HIF4_A_ZZ or HIF4_B_NN");
+                (GlobalData::staticShape[4] == 2 || GlobalData::staticShape[4] == -1),
+            "Fix: GlobalTensor input SFractal is [16,2] when Layout is HIF4_A_ZZ or HIF4_B_NN");
     }
 }
 
@@ -348,7 +348,7 @@ PTO_INTERNAL void TLoadHif4ScaleCheck()
     static_assert(isNd || isDn, "Only HIF4_SCALE_ND and HIF4_SCALE_DN are supported here");
     static_assert(std::is_same_v<typename GlobalData::RawDType, hif4_scale>, "GM dtype must be hif4_scale");
     static_assert(std::is_same_v<typename TileData::DType, uint8_t>, "L1 HIF4 scale dtype must be uint8_t");
-    static_assert(sizeof(hif4_scale) == HIF4_COL_LEN, "One hif4_scale must expand to four uint8_t elements");
+    static_assert(sizeof(hif4_scale) == HIF4_SCALE_BYTES, "One hif4_scale must expand to four uint8_t elements");
     static_assert(
         isNd == (TileData::isRowMajor && TileData::SFractal == SLayout::RowMajor),
         "HIF4_SCALE_ND destination must be uint8_t HIF4_A_ZZ layout");
@@ -373,7 +373,8 @@ PTO_INTERNAL void TLoadHif4ScaleCheck()
         }
         if constexpr (gmCols > 0 && TileData::ValidCol > 0) {
             static_assert(
-                TileData::ValidCol == gmCols * HIF4_COL_LEN, "HIF4 A scale tile cols must be GM hif4_scale cols * 4");
+                TileData::ValidCol == gmCols * HIF4_SCALE_BYTES,
+                "HIF4 A scale tile cols must be GM hif4_scale cols * 4");
         }
     } else {
         static_assert(gmCols == -1 || gmCols % HIF4_ROW_LEN == 0, "HIF4_SCALE_DN cols must be 16-aligned");
@@ -382,7 +383,8 @@ PTO_INTERNAL void TLoadHif4ScaleCheck()
         }
         if constexpr (gmRows > 0 && TileData::ValidRow > 0) {
             static_assert(
-                TileData::ValidRow == gmRows * HIF4_COL_LEN, "HIF4 B scale tile rows must be GM hif4_scale rows * 4");
+                TileData::ValidRow == gmRows * HIF4_SCALE_BYTES,
+                "HIF4 B scale tile rows must be GM hif4_scale rows * 4");
         }
     }
 }
@@ -729,10 +731,14 @@ __tf__ PTO_INTERNAL void TLoadNHWC(
     // GlobalTensor layout is [1,N,H,W,C] = [1, srcShape1, srcShape2, srcShape3, srcShape4]
     PTO_ASSERT(
         srcShape1 == dstShape0 && srcShape2 == dstShape2 && srcShape3 == dstShape3,
-        "Fix: src layout is [1,N,H,W,C],dst layout [N,C1,H,W,C0], srcShape dstShape should be same!");
+        "Fix: src layout is [1,N,H,W,C],dst layout [N,C1,H,W,C0], srcShape and dstShape should be the same! "
+        "srcN=%d, dstN=%d, srcH=%d, dstH=%d, srcW=%d, dstW=%d.",
+        srcShape1, dstShape0, srcShape2, dstShape2, srcShape3, dstShape3);
     PTO_ASSERT(
         srcShape4 <= dstShape1 * c0ElemCount,
-        "Fix: src layout is [1,N,H,W,C],dst layout [N,C1,H,W,C0], srcC should <= dstC1 * dstC0!");
+        "Fix: src layout is [1,N,H,W,C],dst layout [N,C1,H,W,C0], srcC should be <= dstC1 * dstC0! srcC=%d, "
+        "dstC1=%d, dstC0=%u.",
+        srcShape4, dstShape1, c0ElemCount);
 
     uint16_t ndNum = srcShape2;  // srcH is ndNum
     uint16_t nValue = srcShape3; // srcW is nValue
@@ -775,10 +781,14 @@ __tf__ PTO_INTERNAL void TLoadNCHW(
     // GlobalTensor layout is [1,N,C,H,W] = [1, srcShape1, srcShape2, srcShape3, srcShape4]
     PTO_ASSERT(
         srcShape1 == dstShape0 && srcShape3 == dstShape2 && srcShape4 == dstShape3,
-        "Fix: src layout is [1,N,C,H,W],dst layout [N,C1,H,W,C0], srcShape dstShape should be same!");
+        "Fix: src layout is [1,N,C,H,W],dst layout [N,C1,H,W,C0], srcShape and dstShape should be the same! "
+        "srcN=%d, dstN=%d, srcH=%d, dstH=%d, srcW=%d, dstW=%d.",
+        srcShape1, dstShape0, srcShape3, dstShape2, srcShape4, dstShape3);
     PTO_ASSERT(
         srcShape2 <= dstShape1 * c0ElemCount,
-        "Fix: src layout is [1,N,C,H,W],dst layout [N,C1,H,W,C0], srcC should <= dstC1 * dstC0!");
+        "Fix: src layout is [1,N,C,H,W],dst layout [N,C1,H,W,C0], srcC should be <= dstC1 * dstC0! srcC=%d, "
+        "dstC1=%d, dstC0=%u.",
+        srcShape2, dstShape1, c0ElemCount);
 
     uint16_t nValue = srcShape4; // srcW is nValue
     uint32_t dValue = srcShape2; // srcC is dValue
@@ -828,7 +838,9 @@ __tf__ PTO_INTERNAL void TLoadNCHW2FractalZ(
     // GlobalTensor layout is [1,N,C,H,W] = [1, srcShape1, srcShape2, srcShape3, srcShape4]
     PTO_ASSERT(
         gStride2 == srcShape3 * srcShape4,
-        "Fix: src layout is [1,N,C,H,W],dst layout [N,C1,H,W,C0], H*W should be all load");
+        "Fix: src layout is [1,N,C,H,W],dst layout [N,C1,H,W,C0], H*W should be fully loaded, gStride2=%lu, "
+        "srcH=%d, srcW=%d.",
+        static_cast<unsigned long>(gStride2), srcShape3, srcShape4);
 
     uint16_t dnNum = srcShape1;
     uint16_t nValue = gStride2;  // H*W all load
@@ -871,7 +883,9 @@ __tf__ PTO_INTERNAL void TLoadNCDHW2NDC1HWC0(
     // GlobalTensor layout is [N,C,D,H,W] = [srcShape0, srcShape1, srcShape2, srcShape3, srcShape4]
     PTO_ASSERT(
         srcShape0 == dstShape0 && srcShape3 == dstShape3 && srcShape4 == dstShape4,
-        "Fix: src layout is [N,C,D,H,W],dst layout [N,D,C1,H,W,C0], srcShape dstShape should be same!");
+        "Fix: src layout is [N,C,D,H,W],dst layout [N,D,C1,H,W,C0], srcShape and dstShape should be the same! "
+        "srcN=%d, dstN=%d, srcH=%d, dstH=%d, srcW=%d, dstW=%d.",
+        srcShape0, dstShape0, srcShape3, dstShape3, srcShape4, dstShape4);
 
     uint16_t nValue = srcShape3 * srcShape4; // srcH*srcW is nValue
     uint32_t dValue = srcShape1;             // srcC is dValue
@@ -924,7 +938,9 @@ __tf__ PTO_INTERNAL void TLoadNCDHW2FractalZ3D(
     // GlobalTensor layout is [N,C,D,H,W] = [srcShape0, srcShape1, srcShape2, srcShape3, srcShape4]
     PTO_ASSERT(
         gStride2 == srcShape3 * srcShape4,
-        "Fix: src layout is [N,C,D,H,W],dst layout [N,C1,H,W,C0], H*W should be all load");
+        "Fix: src layout is [N,C,D,H,W],dst layout [N,C1,H,W,C0], H*W should be fully loaded, gStride2=%lu, "
+        "srcH=%d, srcW=%d.",
+        static_cast<unsigned long>(gStride2), srcShape3, srcShape4);
 
     uint16_t dnNum = srcShape0;
     uint16_t nValue = gStride2 * srcShape2;

@@ -18,6 +18,9 @@ See LICENSE in the root of the software repository for the full text of the Lice
 #ifndef __CPU_SIM
 #include "pto/comm/async_common/async_event_impl.hpp"
 #endif
+#ifdef PTO_URMA_SUPPORTED
+#include "pto/comm/async/urma/urma_async_batch.hpp"
+#endif
 #include "pto/common/event.hpp"
 
 namespace pto {
@@ -341,41 +344,54 @@ PTO_INST RecordEvent TREDUCE(
 // ============================================================================
 
 #if defined(PTO_NPU_ARCH_A2A3)
+#if defined(PTO_RDMA_SUPPORTED) && defined(PTO_RDMA_BACKEND_IN_DIE_SUPPORTED) && !defined(__CPU_SIM)
+template <
+    DmaEngine engine, typename Dst, typename Src, std::enable_if_t<engine == DmaEngine::RDMA, int> = 0,
+    typename... Events>
+PTO_INST AsyncEvent TPUT_ASYNC(Dst& dst, Src& src, const AsyncSession& session, uint32_t peer, Events&... events)
+{
+    WaitAllEvents(events...);
+    return detail::TPUT_ASYNC_RDMA_IMPL(dst, src, session, peer);
+}
+#endif
 template <DmaEngine engine = DmaEngine::SDMA, typename GlobalDstData, typename GlobalSrcData, typename... WaitEvents>
 PTO_INST AsyncEvent TPUT_ASYNC(
     GlobalDstData& dstGlobalData, GlobalSrcData& srcGlobalData, const AsyncSession& session, WaitEvents&... events)
 {
     WaitAllEvents(events...);
-    static_assert(engine == DmaEngine::SDMA, "TPUT_ASYNC: only SDMA is supported on A2/A3.");
-    const AsyncSubmitMode mode = session.submitMode;
-    if (mode != AsyncSubmitMode::IMMEDIATE && mode != AsyncSubmitMode::DEFER &&
-        mode != AsyncSubmitMode::DEFER_AND_SUBMIT) {
-        PTO_ASSERT(false, "TPUT_ASYNC: unsupported asynchronous submission mode.");
-        return AsyncEvent::Failed(engine);
-    }
-    if (session.batchSize == 0U && mode != AsyncSubmitMode::IMMEDIATE) {
-        PTO_ASSERT(false, "TPUT_ASYNC: batching is disabled when AsyncSession::batchSize is zero.");
-        return AsyncEvent::Failed(engine);
-    }
-    if (mode == AsyncSubmitMode::IMMEDIATE) {
-        AsyncEvent batchEvent;
-        if (session.rt.sdma.batchStagedDataSqeCount != 0U) {
-            batchEvent = FlushPendingAsyncPut<engine>(session);
-            if (!batchEvent.valid()) {
-                return AsyncEvent::Failed(engine);
-            }
-        }
+    if constexpr (engine != DmaEngine::SDMA) {
         return TPUT_ASYNC_IMPL<engine>(dstGlobalData, srcGlobalData, session);
-    }
-    const AsyncEvent deferredEvent = TPUT_ASYNC_DEFER_IMPL<engine>(dstGlobalData, srcGlobalData, session);
-    if (!deferredEvent.valid()) {
+    } else {
+        const AsyncSubmitMode mode = session.submitMode;
+        if (mode != AsyncSubmitMode::IMMEDIATE && mode != AsyncSubmitMode::DEFER &&
+            mode != AsyncSubmitMode::DEFER_AND_SUBMIT) {
+            PTO_ASSERT(false, "TPUT_ASYNC: unsupported asynchronous submission mode.");
+            return AsyncEvent::Failed(engine);
+        }
+        if (session.batchSize == 0U && mode != AsyncSubmitMode::IMMEDIATE) {
+            PTO_ASSERT(false, "TPUT_ASYNC: batching is disabled when AsyncSession::batchSize is zero.");
+            return AsyncEvent::Failed(engine);
+        }
+        if (mode == AsyncSubmitMode::IMMEDIATE) {
+            AsyncEvent batchEvent;
+            if (session.rt.sdma.batchStagedDataSqeCount != 0U) {
+                batchEvent = FlushPendingAsyncPut<engine>(session);
+                if (!batchEvent.valid()) {
+                    return AsyncEvent::Failed(engine);
+                }
+            }
+            return TPUT_ASYNC_IMPL<engine>(dstGlobalData, srcGlobalData, session);
+        }
+        const AsyncEvent deferredEvent = TPUT_ASYNC_DEFER_IMPL<engine>(dstGlobalData, srcGlobalData, session);
+        if (!deferredEvent.valid()) {
+            return deferredEvent;
+        }
+        const bool reachesBatchSize = session.rt.sdma.batchStagedOperationCount >= session.batchSize;
+        if (mode == AsyncSubmitMode::DEFER_AND_SUBMIT || reachesBatchSize) {
+            return FlushPendingAsyncPut<engine>(session);
+        }
         return deferredEvent;
     }
-    const bool reachesBatchSize = session.rt.sdma.batchStagedOperationCount >= session.batchSize;
-    if (mode == AsyncSubmitMode::DEFER_AND_SUBMIT || reachesBatchSize) {
-        return FlushPendingAsyncPut<engine>(session);
-    }
-    return deferredEvent;
 }
 
 #elif defined(PTO_NPU_ARCH_A5) || defined(PTO_NPU_ARCH_A6)
@@ -478,19 +494,16 @@ PTO_INST AsyncEvent TPUT_ASYNC(
 #ifdef PTO_URMA_SUPPORTED
 template <DmaEngine engine = DmaEngine::URMA, typename... WaitEvents>
 PTO_INST AsyncEvent TPUT_ASYNC(
-    __gm__ const GatherDestination* destinations, uint32_t destinationCount, __gm__ const GatherSegment* sourceSegments,
-    uint32_t sourceSegmentCount, const AsyncSession& session, WaitEvents&... events)
+    __gm__ uint8_t* dst, __gm__ const GatherSegment* segs, uint32_t segCount, const AsyncSession& session,
+    uint32_t peer, WaitEvents&... events)
 {
     static_assert(engine == DmaEngine::URMA, "Gather TPUT_ASYNC is supported only by URMA.");
     WaitAllEvents(events...);
-    if ((destinationCount != 0U && destinations == nullptr) ||
-        (sourceSegmentCount != 0U && sourceSegments == nullptr)) {
+    if (segCount != 0U && (dst == nullptr || segs == nullptr)) {
         PTO_ASSERT(false, "Gather TPUT_ASYNC descriptor pointer is null for a non-zero count.");
         return AsyncEvent::Failed(DmaEngine::URMA);
     }
-    urma::detail::UrmaRawGatherDestinationList destinationList{destinations};
-    urma::detail::UrmaRawGatherSourceSegmentList sourceList{sourceSegments};
-    return urma::detail::SubmitUrmaGather(destinationList, destinationCount, sourceList, sourceSegmentCount, session);
+    return urma::detail::SubmitUrmaGatherPut(dst, segs, segCount, peer, session);
 }
 
 #endif
@@ -520,7 +533,7 @@ PTO_INST AsyncEvent TPUT_ASYNC(
 // - A2/A3 SDMA submits payload and signal to one SQ.
 // - A5 SDMA-named path uses synchronous MTE followed by Scalar SET/AtomicAdd
 //   and returns an already-completed event with handle 0.
-// - A5 URMA and RDMA use peer to select the target queue and registered memory.
+// - URMA and RDMA use peer to select the target queue and registered memory.
 // - CPU stub delegates the payload to TPUT_ASYNC and updates the signal via TNOTIFY.
 // ============================================================================
 /**
@@ -540,27 +553,19 @@ PTO_INST AsyncEvent TPUT_ASYNC_NOTIFY(
     NotifyOp notifyOp, const AsyncSession& session, uint32_t peer, WaitEvents&... events)
 {
     WaitAllEvents(events...);
-    AsyncEvent batchEvent;
 #if defined(PTO_NPU_ARCH_A2A3)
     if constexpr (engine == DmaEngine::SDMA) {
         if (session.rt.sdma.batchStagedDataSqeCount != 0U) {
-            batchEvent = FlushPendingAsyncPut<engine>(session);
+            const AsyncEvent batchEvent = FlushPendingAsyncPut<engine>(session);
             if (!batchEvent.valid()) {
                 return AsyncEvent::Failed(engine);
             }
         }
     }
-#elif defined(PTO_NPU_ARCH_A5) || defined(PTO_NPU_ARCH_A6)
+#elif defined(PTO_URMA_SUPPORTED)
     if constexpr (engine == DmaEngine::URMA) {
-        if (session.rt.urma.batchWqeCount != 0U) {
-            if (session.rt.urma.batchPeer != peer) {
-                PTO_ASSERT(false, "TPUT_ASYNC_NOTIFY URMA: peer differs from the pending logical batch.");
-                return AsyncEvent::Failed(engine);
-            }
-            batchEvent = urma::detail::FinishUrmaAsyncPutBatch(session, peer);
-            if (!batchEvent.valid()) {
-                return AsyncEvent::Failed(engine);
-            }
+        if (!urma::detail::PrepareUrmaFollowupSubmission(session, peer)) {
+            return AsyncEvent::Failed(engine);
         }
     }
 #endif
@@ -575,50 +580,15 @@ PTO_INST AsyncEvent TPUT_ASYNC_NOTIFY(
 // Build once with comm::BuildAsyncSession<engine>(), then pass to all calls.
 // ============================================================================
 
-#if defined(PTO_URMA_SUPPORTED) && (defined(PTO_NPU_ARCH_A5) || defined(PTO_NPU_ARCH_A6)) && !defined(__CPU_SIM)
-template <DmaEngine engine = DmaEngine::URMA, typename... WaitEvents>
-PTO_INST AsyncEvent TGET_ASYNC(
-    __gm__ const ScatterSegment* destinationSegments, uint32_t destinationSegmentCount,
-    __gm__ const ScatterSource* sources, uint32_t sourceCount, const AsyncSession& session, WaitEvents&... events)
-{
-    static_assert(engine == DmaEngine::URMA, "Scatter TGET_ASYNC is supported only by URMA.");
-    WaitAllEvents(events...);
-    if ((destinationSegmentCount != 0U && destinationSegments == nullptr) ||
-        (sourceCount != 0U && sources == nullptr)) {
-        PTO_ASSERT(false, "Scatter TGET_ASYNC descriptor pointer is null for a non-zero count.");
-        return AsyncEvent::Failed(DmaEngine::URMA);
-    }
-    urma::detail::UrmaRawScatterSourceList sourceList{sources};
-    urma::detail::UrmaRawScatterDestinationList destinationList{destinationSegments};
-    return urma::detail::SubmitUrmaGather<urma::UrmaOpcode::READ>(
-        sourceList, sourceCount, destinationList, destinationSegmentCount, session);
-}
-#endif
-
 template <DmaEngine engine = DmaEngine::SDMA, typename GlobalDstData, typename GlobalSrcData, typename... WaitEvents>
 PTO_INST AsyncEvent TGET_ASYNC(
     GlobalDstData& dstGlobalData, GlobalSrcData& srcGlobalData, const AsyncSession& session, WaitEvents&... events)
 {
     WaitAllEvents(events...);
-    AsyncEvent batchEvent;
 #if defined(PTO_NPU_ARCH_A2A3)
     if constexpr (engine == DmaEngine::SDMA) {
         if (session.rt.sdma.batchStagedDataSqeCount != 0U) {
-            batchEvent = FlushPendingAsyncPut<engine>(session);
-            if (!batchEvent.valid()) {
-                return AsyncEvent::Failed(engine);
-            }
-        }
-    }
-#elif defined(PTO_NPU_ARCH_A5) || defined(PTO_NPU_ARCH_A6)
-    if constexpr (engine == DmaEngine::URMA) {
-        const uint32_t peer = session.destRankId;
-        if (session.rt.urma.batchWqeCount != 0U) {
-            if (session.rt.urma.batchPeer != peer) {
-                PTO_ASSERT(false, "TGET_ASYNC URMA: peer differs from the pending logical batch.");
-                return AsyncEvent::Failed(engine);
-            }
-            batchEvent = urma::detail::FinishUrmaAsyncPutBatch(session, peer);
+            const AsyncEvent batchEvent = FlushPendingAsyncPut<engine>(session);
             if (!batchEvent.valid()) {
                 return AsyncEvent::Failed(engine);
             }
@@ -627,6 +597,18 @@ PTO_INST AsyncEvent TGET_ASYNC(
 #endif
     return TGET_ASYNC_IMPL<engine>(dstGlobalData, srcGlobalData, session);
 }
+
+#if defined(PTO_NPU_ARCH_A2A3) && defined(PTO_RDMA_SUPPORTED) && defined(PTO_RDMA_BACKEND_IN_DIE_SUPPORTED) && \
+    !defined(__CPU_SIM)
+template <
+    DmaEngine engine, typename Dst, typename Src, std::enable_if_t<engine == DmaEngine::RDMA, int> = 0,
+    typename... Events>
+PTO_INST AsyncEvent TGET_ASYNC(Dst& dst, Src& src, const AsyncSession& session, uint32_t peer, Events&... events)
+{
+    WaitAllEvents(events...);
+    return detail::TGET_ASYNC_RDMA_IMPL(dst, src, session, peer);
+}
+#endif
 
 #if defined(PTO_NPU_ARCH_A5) || defined(PTO_NPU_ARCH_A6) || defined(__CPU_SIM)
 /**
@@ -642,21 +624,6 @@ PTO_INST AsyncEvent TGET_ASYNC(
     WaitEvents&... events)
 {
     WaitAllEvents(events...);
-    AsyncEvent batchEvent;
-#if defined(PTO_NPU_ARCH_A5) || defined(PTO_NPU_ARCH_A6)
-    if constexpr (engine == DmaEngine::URMA) {
-        if (session.rt.urma.batchWqeCount != 0U) {
-            if (session.rt.urma.batchPeer != peer) {
-                PTO_ASSERT(false, "TGET_ASYNC URMA: peer differs from the pending logical batch.");
-                return AsyncEvent::Failed(engine);
-            }
-            batchEvent = urma::detail::FinishUrmaAsyncPutBatch(session, peer);
-            if (!batchEvent.valid()) {
-                return AsyncEvent::Failed(engine);
-            }
-        }
-    }
-#endif
     const AsyncEvent event = TGET_ASYNC_IMPL<engine>(dstGlobalData, srcGlobalData, session, peer);
     return event;
 }

@@ -17,6 +17,7 @@ comm/
 │                                #   based on __CCE_AICORE__ / __CPU_SIM / PTO_NPU_ARCH_A5
 ├── comm_types.hpp               # Shared types: ParallelGroup, Signal, Signal2D,
 │                                #   NotifyOp, WaitCmp, ReduceOp, DmaEngine, AsyncEvent
+├── host/                        # Asynchronous Host reads and writes (HPUT_ASYNC and HGET_ASYNC)
 │
 ├── a2a3/                        # A2/A3 (Ascend 910B/910C) architecture implementations
 │   ├── TPut.hpp                 # TPUT_IMPL  — remote write (local GM → UB → remote GM)
@@ -29,8 +30,8 @@ comm/
 │   ├── TBroadCast.hpp           # TBROADCAST_IMPL — root broadcasts to all ranks
 │   ├── TReduce.hpp              # TREDUCE_IMPL — root gathers and reduces (Sum/Max/Min)
 │   └── async/
-│       ├── TPutAsync.hpp        # TPUT_ASYNC_IMPL (SDMA only)
-│       └── TGetAsync.hpp        # TGET_ASYNC_IMPL (SDMA only)
+│       ├── TPutAsync.hpp        # TPUT_ASYNC_IMPL (SDMA + RDMA)
+│       └── TGetAsync.hpp        # TGET_ASYNC_IMPL (SDMA + RDMA)
 │
 ├── a5/                          # A5 (Ascend 950) architecture implementations
 │   ├── T*.hpp                   # Sync instructions (include a2a3/ counterparts)
@@ -39,7 +40,7 @@ comm/
 │       └── TGetAsync.hpp        # TGET_ASYNC_IMPL (SDMA + URMA + RDMA)
 │
 └── async_common/                # Common async implementations (shared by a2a3/a5)
-    ├── async_types.hpp          # SDMA/URMA/RDMA session and context types
+    ├── async_types.hpp          # AsyncSession shared by Host and device, plus SDMA/URMA/RDMA context types
     ├── async_event_impl.hpp     # AsyncEvent::Wait/Test, BuildAsyncSession
     ├── TPutAsyncCommonDetail.hpp # Common TPUT_ASYNC detail helpers + SDMA impl
     └── TGetAsyncCommonDetail.hpp # Common TGET_ASYNC detail helpers + SDMA impl

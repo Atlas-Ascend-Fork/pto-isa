@@ -460,6 +460,8 @@ __global__ AICORE void TPutAsyncUrmaBatchPolicyKernel(
                     BatchGlobal getDst;
                     MakeUrmaPolicyGlobal(remoteSend + offset, kPolicyElementsPerOperation, getShape, getStride, getSrc);
                     MakeUrmaPolicyGlobal(recv + offset, kPolicyElementsPerOperation, getShape, getStride, getDst);
+                    // This immediate GET also publishes the preceding deferred PUT.
+                    session.submitMode = pto::comm::AsyncSubmitMode::IMMEDIATE;
                     event = pto::comm::TGET_ASYNC<pto::comm::DmaEngine::URMA>(getDst, getSrc, session, kTargetPeer);
                 } else if (scenario == 5U) {
                     BatchShape notifyShape;
@@ -882,7 +884,7 @@ bool RunTPutAsyncUrmaBatchConsumeRank(
             aclrtMemset(deviceSignal, sizeof(signalValue), 0, sizeof(signalValue)) == ACL_SUCCESS &&
             aclrtMemset(deviceStatus, sizeof(uint32_t), 0, sizeof(uint32_t)) == ACL_SUCCESS;
     }
-    if (!setupOk) {
+    if (!AllRanksReady(setupOk, rankId, nRanks)) {
         if (deviceConsumed != nullptr) {
             (void)aclrtFree(deviceConsumed);
         }

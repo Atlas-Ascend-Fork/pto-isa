@@ -2206,6 +2206,121 @@ PTO_INST RecordEvent TMOV(DstTileData& dst, SrcTileData& src, uint64_t preQuantS
     return {};
 }
 
+#if defined(PTO_NPU_ARCH_A6R2)
+// A6R2 MaxTrack Acc->UB TMOV overloads.
+//
+// TConfig is the first template parameter so call sites can write
+// TMOV<TConfig>(...) while tile types remain deduced from function arguments.
+// FixpipeParams carries all orthogonal knobs (layout, quantization, relu,
+// phase, abs, groupnum, rowmax compare/output), avoiding positional template
+// parameter explosion. The six forms are: NoQuant / scalar quant / tensor
+// quant crossed with two-output and three-output sidebands.
+//
+template <
+    typename TConfig, typename DstTileData, typename GMaxTile, typename RMaxTile, typename SrcTileData,
+    typename... WaitEvents,
+    std::enable_if_t<
+        is_tile_data_v<DstTileData> && is_tile_data_v<GMaxTile> && is_tile_data_v<RMaxTile> &&
+            is_tile_data_v<SrcTileData> && TConfig::groupmax_en && TConfig::rowmax_en && all_events_v<WaitEvents...>,
+        int> = 0>
+PTO_INST RecordEvent
+TMOV(DstTileData& dst, GMaxTile& gMaxTile, RMaxTile& rMaxTile, SrcTileData& src, WaitEvents&... events)
+{
+    detail::PtoWaitEvents(events...);
+    MAP_INSTR_IMPL_T(
+        TMOV, PTO_TEMPLATE_ARGS(TConfig, DstTileData, GMaxTile, RMaxTile, SrcTileData), dst, gMaxTile, rMaxTile, src,
+        MaxTrackSideTag<3>{});
+    return {};
+}
+
+template <
+    typename TConfig, typename DstTileData, typename GMaxTile, typename RMaxTile, typename SrcTileData,
+    typename... WaitEvents,
+    std::enable_if_t<
+        is_tile_data_v<DstTileData> && is_tile_data_v<GMaxTile> && is_tile_data_v<RMaxTile> &&
+            is_tile_data_v<SrcTileData> && TConfig::groupmax_en && TConfig::rowmax_en && all_events_v<WaitEvents...>,
+        int> = 0>
+PTO_INST RecordEvent TMOV(
+    DstTileData& dst, GMaxTile& gMaxTile, RMaxTile& rMaxTile, SrcTileData& src, uint64_t preQuantScalar,
+    WaitEvents&... events)
+{
+    detail::PtoWaitEvents(events...);
+    MAP_INSTR_IMPL_T(
+        TMOV, PTO_TEMPLATE_ARGS(TConfig, DstTileData, GMaxTile, RMaxTile, SrcTileData), dst, gMaxTile, rMaxTile, src,
+        preQuantScalar, MaxTrackSideTag<3>{});
+    return {};
+}
+
+template <
+    typename TConfig, typename DstTileData, typename GMaxTile, typename RMaxTile, typename SrcTileData,
+    typename FpTileData, typename... WaitEvents,
+    std::enable_if_t<
+        is_tile_data_v<DstTileData> && is_tile_data_v<GMaxTile> && is_tile_data_v<RMaxTile> &&
+            is_tile_data_v<SrcTileData> && is_tile_data_v<FpTileData> && (FpTileData::Loc == TileType::Scaling) &&
+            TConfig::groupmax_en && TConfig::rowmax_en && all_events_v<WaitEvents...>,
+        int> = 0>
+PTO_INST RecordEvent
+TMOV(DstTileData& dst, GMaxTile& gMaxTile, RMaxTile& rMaxTile, SrcTileData& src, FpTileData& fp, WaitEvents&... events)
+{
+    detail::PtoWaitEvents(events...);
+    MAP_INSTR_IMPL_T(
+        TMOV, PTO_TEMPLATE_ARGS(TConfig, DstTileData, GMaxTile, RMaxTile, SrcTileData, FpTileData), dst, gMaxTile,
+        rMaxTile, src, fp, MaxTrackSideTag<3>{});
+    return {};
+}
+
+// Two-output form: dst plus exactly one sideband selected by TConfig.
+// SideTile means gMax when groupmax_en is enabled, or rMax when rowmax_en is
+// the only sideband enabled.
+template <
+    typename TConfig, typename DstTileData, typename SideTile, typename SrcTileData, typename... WaitEvents,
+    std::enable_if_t<
+        is_tile_data_v<DstTileData> && is_tile_data_v<SideTile> && is_tile_data_v<SrcTileData> &&
+            (TConfig::groupmax_en != TConfig::rowmax_en) && all_events_v<WaitEvents...>,
+        int> = 0>
+PTO_INST RecordEvent TMOV(DstTileData& dst, SideTile& sideTile, SrcTileData& src, WaitEvents&... events)
+{
+    detail::PtoWaitEvents(events...);
+    MAP_INSTR_IMPL_T(
+        TMOV, PTO_TEMPLATE_ARGS(TConfig, DstTileData, SideTile, SrcTileData), dst, sideTile, src, MaxTrackSideTag<2>{});
+    return {};
+}
+
+template <
+    typename TConfig, typename DstTileData, typename SideTile, typename SrcTileData, typename... WaitEvents,
+    std::enable_if_t<
+        is_tile_data_v<DstTileData> && is_tile_data_v<SideTile> && is_tile_data_v<SrcTileData> &&
+            (TConfig::groupmax_en != TConfig::rowmax_en) && all_events_v<WaitEvents...>,
+        int> = 0>
+PTO_INST RecordEvent
+TMOV(DstTileData& dst, SideTile& sideTile, SrcTileData& src, uint64_t preQuantScalar, WaitEvents&... events)
+{
+    detail::PtoWaitEvents(events...);
+    MAP_INSTR_IMPL_T(
+        TMOV, PTO_TEMPLATE_ARGS(TConfig, DstTileData, SideTile, SrcTileData), dst, sideTile, src, preQuantScalar,
+        MaxTrackSideTag<2>{});
+    return {};
+}
+
+template <
+    typename TConfig, typename DstTileData, typename SideTile, typename SrcTileData, typename FpTileData,
+    typename... WaitEvents,
+    std::enable_if_t<
+        is_tile_data_v<DstTileData> && is_tile_data_v<SideTile> && is_tile_data_v<SrcTileData> &&
+            is_tile_data_v<FpTileData> && (FpTileData::Loc == TileType::Scaling) &&
+            (TConfig::groupmax_en != TConfig::rowmax_en) && all_events_v<WaitEvents...>,
+        int> = 0>
+PTO_INST RecordEvent TMOV(DstTileData& dst, SideTile& sideTile, SrcTileData& src, FpTileData& fp, WaitEvents&... events)
+{
+    detail::PtoWaitEvents(events...);
+    MAP_INSTR_IMPL_T(
+        TMOV, PTO_TEMPLATE_ARGS(TConfig, DstTileData, SideTile, SrcTileData, FpTileData), dst, sideTile, src, fp,
+        MaxTrackSideTag<2>{});
+    return {};
+}
+
+#endif // PTO_NPU_ARCH_A6R2
+
 template <typename TileDataOut, typename TileDataIn, typename TileDataTmp, typename... WaitEvents>
 PTO_INST RecordEvent TROWSUM(TileDataOut& dst, TileDataIn& src, TileDataTmp& tmp, WaitEvents&... events)
 {
@@ -3251,6 +3366,30 @@ PTO_INST RecordEvent TQUANT(
         "OIOOO", dst, src, exp, max, scaling);
     return {};
 }
+
+#if defined(PTO_NPU_ARCH_A6R2)
+// A6R2 MaxTrack only: TQUANT with the group max provided by the FIXP unit
+// (TPUSH MaxTrack abs+groupmax + TPOP gMaxTile). Stage 1 (AbsReduceMax) is
+// skipped; stages 2-3 run on the popped src tile. `max` is the popped GMaxTile
+// (input, group size 32, 32-B-padded rows). TQUANT_IMPL lives in
+// a6r2/TQuant.hpp (included only for dav-920r2). The explicit MxMaxSource tag
+// keeps this overload invisible to existing call sites.
+template <
+    int grp_axis, auto mx_alg, MxMaxSource maxSrc, typename TileDataOut = void, typename TileDataSrc = void,
+    typename TileDataExp = void, typename TileDataMax = void, typename TileDataScaling = void, typename... WaitEvents>
+PTO_INST RecordEvent TQUANT(
+    TileDataOut& dst, TileDataSrc& src, TileDataExp* exp, TileDataMax* max, TileDataScaling* scaling,
+    WaitEvents&... events)
+{
+    detail::PtoWaitEvents(events...);
+    MAP_INSTR_IMPL_T_ROLES(
+        TQUANT,
+        PTO_TEMPLATE_ARGS(
+            grp_axis, mx_alg, maxSrc, TileDataOut, TileDataSrc, TileDataExp, TileDataMax, TileDataScaling),
+        "OIIOO", dst, src, exp, max, scaling);
+    return {};
+}
+#endif // PTO_NPU_ARCH_A6R2
 
 template <typename TileDataDst, typename TileDataSrc, typename... WaitEvents>
 PTO_INST RecordEvent

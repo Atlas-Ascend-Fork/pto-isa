@@ -16,13 +16,14 @@ See LICENSE in the root of the software repository for the full text of the Lice
 #include <type_traits>
 
 #include <pto/common/arch_macro.hpp>
+#include <pto/common/type.hpp>
+#ifndef PTO_RDMA_NATIVE_HOST
 #if !defined(__CPU_SIM) && !defined(__COSTMODEL) &&                                        \
     (defined(PTO_NPU_ARCH_A2A3) || defined(PTO_NPU_ARCH_A5) || defined(PTO_NPU_ARCH_A6) || \
      defined(PTO_NPU_ARCH_KIRIN9030) || defined(PTO_NPU_ARCH_KIRIN9050) || defined(PTO_NPU_ARCH_KIRINX90))
 #include <pto/common/buffer_limits.hpp>
 #endif
 #include "pto/common/memory.hpp"
-#include <pto/common/type.hpp>
 #include <pto/common/constants.hpp>
 #include <pto/common/arch_capability.hpp>
 #include "pto/common/debug.h"
@@ -33,6 +34,7 @@ See LICENSE in the root of the software repository for the full text of the Lice
 #include <iomanip>
 #include <vector>
 #endif
+#endif // PTO_RDMA_NATIVE_HOST
 
 namespace pto {
 PTO_CPU_TARGET_NAMESPACE_BEGIN
@@ -669,6 +671,7 @@ template <typename Element_, typename Shape_, typename Stride_, Layout Layout_>
 const typename GlobalTensor<Element_, Shape_, Stride_, Layout_>::Stride
     GlobalTensor<Element_, Shape_, Stride_, Layout_>::defaultStride{1, 1, 1, 1, 1};
 
+#ifndef PTO_RDMA_NATIVE_HOST
 template <typename T, int64_t rows = DYNAMIC, int64_t cols = DYNAMIC, Layout Layout_ = Layout::ND>
 struct TileShape2D;
 
@@ -985,16 +988,16 @@ struct TileShape2D<T, rows, cols, Layout::MX_B_NN>
 template <typename T, int64_t rows, int64_t cols>
 struct BaseShape2D<T, rows, cols, Layout::HIF4_A_ZZ>
     : public Stride<
-          GetBaseShape2DStride0<T, rows, cols>(), (cols == DYNAMIC) ? DYNAMIC : cols * HIF4_ROW_LEN, HIF4_BLOCK_SIZE,
-          HIF4_COL_LEN, 1> {
+          GetBaseShape2DStride0<T, rows, cols>(), (cols == DYNAMIC) ? DYNAMIC : cols * HIF4_ROW_LEN, HIF4_B8_BLOCK_SIZE,
+          HIF4_B8_COL_LEN, 1> {
     using Parent = Stride<
-        GetBaseShape2DStride0<T, rows, cols>(), (cols == DYNAMIC) ? DYNAMIC : cols * HIF4_ROW_LEN, HIF4_BLOCK_SIZE,
-        HIF4_COL_LEN, 1>;
+        GetBaseShape2DStride0<T, rows, cols>(), (cols == DYNAMIC) ? DYNAMIC : cols * HIF4_ROW_LEN, HIF4_B8_BLOCK_SIZE,
+        HIF4_B8_COL_LEN, 1>;
 
     PTO_INTERNAL BaseShape2D() : Parent() {}
 
     PTO_INTERNAL BaseShape2D(int64_t dynamicRows, int64_t dynamicCols)
-        : Parent(dynamicCols * dynamicRows, dynamicCols * HIF4_ROW_LEN, HIF4_BLOCK_SIZE, HIF4_COL_LEN, 1)
+        : Parent(dynamicCols * dynamicRows, dynamicCols * HIF4_ROW_LEN, HIF4_B8_BLOCK_SIZE, HIF4_B8_COL_LEN, 1)
     {}
     using Parent::Parent;
 };
@@ -1002,14 +1005,16 @@ struct BaseShape2D<T, rows, cols, Layout::HIF4_A_ZZ>
 template <typename T, int64_t rows, int64_t cols>
 struct TileShape2D<T, rows, cols, Layout::HIF4_A_ZZ>
     : public Shape<
-          1, rows == DYNAMIC ? DYNAMIC : rows / HIF4_ROW_LEN, cols == DYNAMIC ? DYNAMIC : cols, HIF4_ROW_LEN,
-          HIF4_COL_LEN> {
+          1, rows == DYNAMIC ? DYNAMIC : rows / HIF4_ROW_LEN, cols == DYNAMIC ? DYNAMIC : cols / HIF4_B8_COL_LEN,
+          HIF4_ROW_LEN, HIF4_B8_COL_LEN> {
     using Parent = Shape<
-        1, rows == DYNAMIC ? DYNAMIC : rows / HIF4_ROW_LEN, cols == DYNAMIC ? DYNAMIC : cols, HIF4_ROW_LEN,
-        HIF4_COL_LEN>;
+        1, rows == DYNAMIC ? DYNAMIC : rows / HIF4_ROW_LEN, cols == DYNAMIC ? DYNAMIC : cols / HIF4_B8_COL_LEN,
+        HIF4_ROW_LEN, HIF4_B8_COL_LEN>;
+    static constexpr int C0Size = HIF4_B8_COL_LEN;
+    static_assert((cols == DYNAMIC) || (cols % C0Size == 0), "cols must be divisible by C0Size for Layout::HIF4_A_ZZ");
     PTO_INTERNAL TileShape2D() : Parent() {}
     PTO_INTERNAL TileShape2D(int64_t dynamicRows, int64_t dynamicCols)
-        : Parent(1, dynamicRows / HIF4_ROW_LEN, dynamicCols, HIF4_ROW_LEN, HIF4_COL_LEN)
+        : Parent(1, dynamicRows / HIF4_ROW_LEN, dynamicCols / HIF4_B8_COL_LEN, HIF4_ROW_LEN, HIF4_B8_COL_LEN)
     {}
     using Parent::Parent;
 };
@@ -1017,16 +1022,16 @@ struct TileShape2D<T, rows, cols, Layout::HIF4_A_ZZ>
 template <typename T, int64_t rows, int64_t cols>
 struct BaseShape2D<T, rows, cols, Layout::HIF4_B_NN>
     : public Stride<
-          GetBaseShape2DStride0<T, rows, cols>(), (rows == DYNAMIC) ? DYNAMIC : rows * HIF4_ROW_LEN, HIF4_BLOCK_SIZE,
-          HIF4_COL_LEN, 1> {
+          GetBaseShape2DStride0<T, rows, cols>(), (rows == DYNAMIC) ? DYNAMIC : rows * HIF4_ROW_LEN, HIF4_B8_BLOCK_SIZE,
+          HIF4_B8_COL_LEN, 1> {
     using Parent = Stride<
-        GetBaseShape2DStride0<T, rows, cols>(), (rows == DYNAMIC) ? DYNAMIC : rows * HIF4_ROW_LEN, HIF4_BLOCK_SIZE,
-        HIF4_COL_LEN, 1>;
+        GetBaseShape2DStride0<T, rows, cols>(), (rows == DYNAMIC) ? DYNAMIC : rows * HIF4_ROW_LEN, HIF4_B8_BLOCK_SIZE,
+        HIF4_B8_COL_LEN, 1>;
 
     PTO_INTERNAL BaseShape2D() : Parent() {}
 
     PTO_INTERNAL BaseShape2D(int64_t dynamicRows, int64_t dynamicCols)
-        : Parent(dynamicCols * dynamicRows, dynamicRows * HIF4_ROW_LEN, HIF4_BLOCK_SIZE, HIF4_COL_LEN, 1)
+        : Parent(dynamicCols * dynamicRows, dynamicRows * HIF4_ROW_LEN, HIF4_B8_BLOCK_SIZE, HIF4_B8_COL_LEN, 1)
     {}
     using Parent::Parent;
 };
@@ -1034,15 +1039,17 @@ struct BaseShape2D<T, rows, cols, Layout::HIF4_B_NN>
 template <typename T, int64_t rows, int64_t cols>
 struct TileShape2D<T, rows, cols, Layout::HIF4_B_NN>
     : public Shape<
-          1, cols == DYNAMIC ? DYNAMIC : cols / HIF4_ROW_LEN, rows == DYNAMIC ? DYNAMIC : rows, HIF4_ROW_LEN,
-          HIF4_COL_LEN> {
+          1, cols == DYNAMIC ? DYNAMIC : cols / HIF4_ROW_LEN, rows == DYNAMIC ? DYNAMIC : rows / HIF4_B8_COL_LEN,
+          HIF4_ROW_LEN, HIF4_B8_COL_LEN> {
     using Parent = Shape<
-        1, cols == DYNAMIC ? DYNAMIC : cols / HIF4_ROW_LEN, rows == DYNAMIC ? DYNAMIC : rows, HIF4_ROW_LEN,
-        HIF4_COL_LEN>;
+        1, cols == DYNAMIC ? DYNAMIC : cols / HIF4_ROW_LEN, rows == DYNAMIC ? DYNAMIC : rows / HIF4_B8_COL_LEN,
+        HIF4_ROW_LEN, HIF4_B8_COL_LEN>;
+    static constexpr int C0Size = HIF4_B8_COL_LEN;
+    static_assert((rows == DYNAMIC) || (rows % C0Size == 0), "rows must be divisible by C0Size for Layout::HIF4_B_NN");
 
     PTO_INTERNAL TileShape2D() : Parent() {}
     PTO_INTERNAL TileShape2D(int64_t dynamicRows, int64_t dynamicCols)
-        : Parent(1, dynamicCols / HIF4_ROW_LEN, dynamicRows, HIF4_ROW_LEN, HIF4_COL_LEN)
+        : Parent(1, dynamicCols / HIF4_ROW_LEN, dynamicRows / HIF4_B8_COL_LEN, HIF4_ROW_LEN, HIF4_B8_COL_LEN)
     {}
     using Parent::Parent;
 };
@@ -2083,6 +2090,8 @@ PTO_INTERNAL size_t GetTileOffset(int row, int col)
         }
     }
 }
+
+#endif // PTO_RDMA_NATIVE_HOST
 
 PTO_CPU_TARGET_NAMESPACE_END
 } // namespace pto

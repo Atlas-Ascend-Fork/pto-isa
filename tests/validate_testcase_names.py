@@ -42,6 +42,8 @@ VERSION_PATHS: Dict[str, str] = {
     "a3": "tests/npu/a2a3/src/st/testcase",
     "a5": "tests/npu/a5/src/st/testcase",
     "kirin9030": "tests/npu/kirin9030/src/st/testcase",
+    "kirinX90": "tests/npu/kirinX90/src/st/testcase",
+    "kirin9050": "tests/npu/kirin9050/src/st/testcase",
 }
 
 # Scripts to validate
@@ -319,8 +321,34 @@ def extract_test_refs_from_script(script_path: str) -> List[Tuple[str, str, str]
 
     # Pattern: -v <version> -t <testname> -g <testcase>
     pattern = r"-v\s+(\S+)\s+-t\s+(\S+)\s+-g\s+(\S+)"
+    refs = re.findall(pattern, content)
 
-    return re.findall(pattern, content)
+    # The A5 batch helper forwards its arguments, so its body contains
+    # placeholders rather than a concrete reference. Expand the concrete
+    # _batch_run calls and drop the placeholder. If any invocation cannot be
+    # expanded, keep the placeholder so the caller fails loudly instead of
+    # silently skipping the unresolved reference.
+    helper = re.search(r"(?ms)^[ \t]*_batch_run\(\)[ \t]*\{(.*?)^[ \t]*\}", content)
+    if helper is None:
+        return refs
+    templates = re.findall(pattern, helper.group(1))
+    if len(templates) != 1 or templates[0][1:] != ("${_tc}", '"${_filter}"'):
+        return refs
+
+    normalized = content.replace("\\\n", " ")
+    invocations = re.findall(r"(?m)^[ \t]*_batch_run[ \t]+", normalized)
+    calls = re.findall(
+        r"(?m)^[ \t]*_batch_run[ \t]+([\w.-]+)[ \t]+"
+        r'(?:\$\(\([^\n]*?\)\)|"[^"\n]*"|\S+)[ \t]+"([^"\n]+)"',
+        normalized,
+    )
+    if not calls or len(calls) != len(invocations):
+        return refs
+
+    refs.remove(templates[0])
+    version = templates[0][0]
+    refs.extend((version, name, case) for name, filters in calls for case in filters.split(":"))
+    return refs
 
 
 def check_script(script_path: str) -> List[Dict]:

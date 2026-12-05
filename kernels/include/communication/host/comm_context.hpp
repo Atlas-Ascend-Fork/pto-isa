@@ -20,6 +20,7 @@ See LICENSE in the root of the software repository for the full text of the Lice
 #error "communication/host/comm_context.hpp is host-only"
 #endif
 
+#include <utility>
 #include "acl/acl.h"
 #include "hccl/hccl.h"
 
@@ -32,7 +33,7 @@ See LICENSE in the root of the software repository for the full text of the Lice
 #ifndef __ubuf__
 #define __ubuf__
 #endif
-#ifndef __CPU_SIM
+#if !defined(__CPU_SIM) && !defined(PTO_RDMA_BACKEND_IN_DIE_SUPPORTED)
 #define __CPU_SIM
 #define PTO_DOMAIN_DEFINED_CPU_SIM_FOR_HOST 1
 #endif
@@ -47,6 +48,7 @@ See LICENSE in the root of the software repository for the full text of the Lice
 #include "communication/host/detail/bootstrap.hpp"
 #include "communication/host/detail/mpi_helpers.hpp"
 #include "communication/host/detail/transport.hpp"
+#include "communication/host/detail/rdma_transport.hpp"
 
 #if defined(PTO_DOMAIN_DEFINED_CPU_SIM_FOR_HOST)
 #undef __CPU_SIM
@@ -95,6 +97,26 @@ inline aclError GetCommWorkspaceSize(const CommConfig& cfg, CommWorkspaceSizes* 
         required.urmaSymmetric = cfg.symBytes;
     }
 #endif
+    if (HasBackend(cfg.backends, CommBackend::RDMA)) {
+        const bool host = cfg.rdma.submitter == RdmaSubmitter::Host;
+        aclError status = rdma::RdmaWorkspaceManager::GetWorkspaceSize(
+            static_cast<uint32_t>(cfg.rankNum), &required.rdma, cfg.rdma.qpNum);
+        if (host) {
+            required.rdma = 0;
+            if (rdma::RdmaWorkspaceManager::ConfiguredBackend() != RdmaBackend::IN_DIE) {
+                status = ACL_ERROR_FEATURE_UNSUPPORTED;
+            } else if (cfg.rdma.qpNum != 1) {
+                status = ACL_ERROR_INVALID_PARAM;
+            }
+        }
+        if (status != ACL_SUCCESS && !cfg.rdmaOptional) {
+            return status;
+        }
+        if (status == ACL_SUCCESS) {
+            required.rdmaDeviceContext = host ? 0 : sizeof(CommDeviceContext);
+            required.rdmaSymmetric = cfg.symBytes;
+        }
+    }
     *sizes = required;
     return ACL_SUCCESS;
 }
@@ -102,6 +124,13 @@ inline aclError GetCommWorkspaceSize(const CommConfig& cfg, CommWorkspaceSizes* 
 // Call after outstanding device work and peer accesses have completed.
 inline void CommContext::Reset()
 {
+    if (!detail::ReleaseRdmaExchange(*this) || !detail::FinalizeRdmaWorkspace(*this)) {
+        rdmaReport.status = RdmaInitStatus::CleanupFailed;
+        return;
+    }
+    rdmaDevCtx = nullptr;
+    rdmaDevBuf = nullptr;
+    rdmaHostCtx = {};
 #ifdef PTO_DOMAIN_URMA_HOST
     if (urmaMgr) {
         urmaMgr->Finalize();
@@ -138,23 +167,36 @@ inline void CommContext::Reset()
 // ============================================================================
 // DestroyComm: release all resources held by a CommContext.
 // Equivalent to ctx.Reset(); safe on default-constructed or already-destroyed
-// contexts. After return, ctx may be reused with BuildComm.
+// contexts. After successful cleanup, ctx may be reused with BuildComm.
+// Failed RDMA cleanup retains resources for a later retry.
 // ============================================================================
 inline void DestroyComm(CommContext& ctx) { ctx.Reset(); }
 
+// Release control resources before freeing caller-owned storage. A false return
+// requires retaining the context and its buffers, then retrying cleanup.
+inline bool TryDestroyComm(CommContext& ctx)
+{
+    ctx.Reset();
+    return ctx.rdmaMgr == nullptr && ctx.rdmaExchangeSend == nullptr && ctx.rdmaExchangeReceive == nullptr;
+}
+
 // ============================================================================
 // BuildComm: build a communication domain (bootstrap + addressing + transport).
-// Single host entry for HCCL, Window/URMA addressing, and optional SDMA/URMA
+// Single host entry for HCCL, Window/URMA/RDMA addressing, and optional SDMA/URMA/RDMA
 // workspaces according to cfg.backends. Does not build AsyncSession — call
 // BuildAsyncSession separately after success.
-// On failure, control resources in out are released; caller-owned memory is never freed.
+// On failure, cleanup is attempted; CleanupFailed retains live RDMA resources.
+// Caller-owned memory is never freed.
 // Precondition: cfg.rankNum in [1, kMaxRankNum]; cfg.backends != 0.
 // ============================================================================
 inline bool BuildComm(
     const CommConfig& cfg, const CommWorkspaceAddresses& addresses, const CommWorkspaceSizes& capacities,
     CommContext& out)
 {
-    DestroyComm(out);
+    if (!TryDestroyComm(out)) {
+        return false;
+    }
+    out.rdmaReport = {};
     if (cfg.backends == 0) {
         PTO_HOST_LOG_ERROR("DOMAIN", "[PTO-DOMAIN] BuildComm: backends is empty");
         return false;
@@ -180,6 +222,10 @@ inline bool BuildComm(
         DestroyComm(out);
         return false;
     }
+    if (HasBackend(cfg.backends, CommBackend::RDMA) && !detail::SetupRdmaTransport(cfg, out, addresses, capacities)) {
+        DestroyComm(out);
+        return false;
+    }
     return true;
 }
 
@@ -191,6 +237,9 @@ inline bool BuildComm(
 inline __gm__ CommDeviceContext* GetDeviceContext(const CommContext& ctx, AddrFamily family)
 {
     // C-style cast: reinterpret_cast to __gm__* is ill-formed under -xcce.
+    if (family == AddrFamily::Rdma) {
+        return ctx.rdmaDevCtx;
+    }
     if (family == AddrFamily::Window) {
         return (__gm__ CommDeviceContext*)(ctx.winDevCtx);
     }
@@ -209,6 +258,9 @@ inline __gm__ CommDeviceContext* GetDeviceContext(const CommContext& ctx, AddrFa
 // ============================================================================
 inline void* GetSymmetricBase(const CommContext& ctx, AddrFamily family)
 {
+    if (family == AddrFamily::Rdma) {
+        return ctx.rdmaDevBuf;
+    }
     if (family == AddrFamily::Window) {
         return ctx.winBase;
     }
@@ -220,6 +272,24 @@ inline void* GetSymmetricBase(const CommContext& ctx, AddrFamily family)
     return nullptr;
 }
 
+#ifdef PTO_RDMA_NATIVE_HOST
+// Map a pointer in the local registered window to the same offset in the peer window.
+template <typename View, typename... ShapeArgs>
+inline View RemoteTensor(const CommContext& ctx, typename View::DType* local, uint32_t peer, ShapeArgs&&... shapeArgs)
+{
+    const auto& table = ctx.rdmaHostCtx;
+    const uint64_t address = reinterpret_cast<uintptr_t>(local);
+    if (!rdma::in_die::WorkspaceManager::GetHostQueues(ctx.rdmaMgr.get()) || peer >= table.rankNum ||
+        table.rankId >= table.rankNum || address < table.windowsIn[table.rankId] ||
+        address - table.windowsIn[table.rankId] >= table.winSize) {
+        return {};
+    }
+    const uint64_t offset = address - table.windowsIn[table.rankId];
+    return View(
+        reinterpret_cast<typename View::DType*>(table.windowsIn[peer] + offset), std::forward<ShapeArgs>(shapeArgs)...);
+}
+#endif
+
 // ============================================================================
 // GetEngineWorkspace: DMA engine workspace for async transport.
 // Returns nullptr if the engine was not enabled.
@@ -227,6 +297,9 @@ inline void* GetSymmetricBase(const CommContext& ctx, AddrFamily family)
 // ============================================================================
 inline __gm__ uint8_t* GetEngineWorkspace(const CommContext& ctx, DmaEngine engine)
 {
+    if (engine == DmaEngine::RDMA) {
+        return HasBackend(ctx.backends, CommBackend::RDMA) ? (__gm__ uint8_t*)ctx.rdmaWs : nullptr;
+    }
     if (engine == DmaEngine::SDMA) {
         return ctx.sdmaWs;
     }
@@ -266,7 +339,7 @@ inline bool BuildAsyncSessionSdma(const CommContext& ctx, AsyncSession& out)
         return false;
     }
     out = AsyncSession{};
-    ::pto::comm::detail::ActivateEngineState<DmaEngine::SDMA>(out);
+    // Value initialization already selects the SDMA union alternatives.
     out.valid = 1;
     out.contextGm = ctx.sdmaWs;
     // tmpBufAddr/tmpBufSize/syncId stay at the zeros AsyncSession{} gave them: a host-built session
@@ -293,7 +366,9 @@ inline bool BuildAsyncSessionUrma(const CommContext& ctx, AsyncSession& out)
     }
     out = AsyncSession{};
     // AsyncSession{} leaves cfg/rt on their SDMA alternative; activate URMA's.
-    ::pto::comm::detail::ActivateEngineState<DmaEngine::URMA>(out);
+    out.engine = DmaEngine::URMA;
+    out.cfg.urma = urma::UrmaSessionConfig{};
+    out.rt.urma = urma::detail::UrmaRuntimeContext{};
     out.valid = 1;
     out.contextGm = ctx.urmaWs;
     // destRankId (unused by the new API, kept for compatibility) and qpIdxBase stay at the zeros
@@ -311,6 +386,20 @@ inline bool BuildAsyncSessionUrma(const CommContext& ctx, AsyncSession& out)
 // ============================================================================
 inline bool BuildAsyncSession(const CommContext& ctx, DmaEngine engine, AsyncSession& out)
 {
+#ifdef PTO_RDMA_NATIVE_HOST
+    if (engine == DmaEngine::RDMA) {
+        auto* queues = rdma::in_die::WorkspaceManager::GetHostQueues(ctx.rdmaMgr.get());
+        if (queues == nullptr) {
+            return false;
+        }
+        out = {};
+        ::pto::comm::detail::ActivateEngineState<DmaEngine::RDMA>(out);
+        out.cfg.rdma = {RdmaBackend::IN_DIE, ctx.rdmaHostCtx.rankId};
+        out.rt.rdmaHost = queues;
+        out.valid = 1;
+        return true;
+    }
+#endif
     if (engine == DmaEngine::SDMA) {
         if (!HasBackend(ctx.backends, CommBackend::SDMA)) {
             PTO_HOST_LOG_ERROR("DOMAIN", "[PTO-DOMAIN] BuildAsyncSession: SDMA not enabled");

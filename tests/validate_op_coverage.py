@@ -33,6 +33,8 @@ VERSION_PATHS = {
     "a3": "tests/npu/a2a3/src/st/testcase",
     "a5": "tests/npu/a5/src/st/testcase",
     "kirin9030": "tests/npu/kirin9030/src/st/testcase",
+    "kirinX90": "tests/npu/kirinX90/src/st/testcase",
+    "kirin9050": "tests/npu/kirin9050/src/st/testcase",
 }
 
 
@@ -76,7 +78,9 @@ def get_ops_in_script(script_path: str, version: str) -> set:
     Returns:
         Set of operation names
     """
-    content = Path(script_path).read_text()
+    raw = Path(script_path).read_text()
+    # A full-line comment is a disabled command, not evidence of coverage.
+    content = "\n".join(line for line in raw.splitlines() if not line.lstrip().startswith("#"))
     # Pattern: -v <version> -t <opname>
     pattern = rf"-v\s+{re.escape(version)}\s+-t\s+(\S+)"
     return set(re.findall(pattern, content))
