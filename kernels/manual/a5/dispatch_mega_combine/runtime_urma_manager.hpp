@@ -16,6 +16,8 @@ See LICENSE in the root of the software repository for the full text of the Lice
 #include <memory>
 #include <map>
 #include <vector>
+#include "pto/comm/logger/host_log.hpp"
+
 #include "acl/acl.h"
 #include "hccl/hccl.h"
 #include "pto/comm/async/urma/urma_types.hpp"
@@ -30,9 +32,36 @@ public:
         HcclComm comm, uint32_t rank, uint32_t ranks, void* window, uint64_t bytes, uint32_t submittingAivs,
         void* workspaceAddr, uint64_t workspaceSize)
     {
-        if (initialized_ || comm == nullptr || window == nullptr || bytes == 0U || bytes > UINT32_MAX || ranks < 2U ||
-            ranks > 64U || rank >= ranks || (submittingAivs != 28U && submittingAivs != 32U && submittingAivs != 36U)) {
-            std::cerr << "MegaMoE SharedPool: invalid initialization arguments or repeated initialization" << std::endl;
+        if (initialized_) {
+            std::cerr << "MegaMoE SharedPool: invalid initialization state: initialized, expected uninitialized"
+                      << std::endl;
+            return false;
+        }
+        if (comm == nullptr) {
+            std::cerr << "MegaMoE SharedPool: invalid communicator: null, expected non-null" << std::endl;
+            return false;
+        }
+        if (window == nullptr) {
+            std::cerr << "MegaMoE SharedPool: invalid window address: null, expected non-null" << std::endl;
+            return false;
+        }
+        if (bytes == 0U || bytes > UINT32_MAX) {
+            std::cerr << "MegaMoE SharedPool: invalid window size=" << bytes << " bytes, expected [1, " << UINT32_MAX
+                      << "] bytes" << std::endl;
+            return false;
+        }
+        if (ranks < 2U || ranks > 64U) {
+            std::cerr << "MegaMoE SharedPool: invalid ranks=" << ranks << ", expected [2, 64]" << std::endl;
+            return false;
+        }
+        if (rank >= ranks) {
+            std::cerr << "MegaMoE SharedPool: invalid rank=" << rank << ", expected [0, " << ranks - 1U << "]"
+                      << std::endl;
+            return false;
+        }
+        if (submittingAivs != 28U && submittingAivs != 32U && submittingAivs != 36U) {
+            std::cerr << "MegaMoE SharedPool: invalid submittingAivs=" << submittingAivs
+                      << ", expected one of {28, 32, 36}" << std::endl;
             return false;
         }
         if (manager_ != nullptr)
@@ -102,7 +131,7 @@ private:
                 cq.data(), cq.size() * sizeof(pto::comm::urma::UrmaCqCtx), reinterpret_cast<void*>(info.scqPtr),
                 cq.size() * sizeof(pto::comm::urma::UrmaCqCtx), ACL_MEMCPY_DEVICE_TO_HOST) != ACL_SUCCESS ||
             !IndependentQueues(sq, cq)) {
-            std::cerr << "MegaMoE SharedPool: SQ/CQ resources are invalid or alias across AIVs" << std::endl;
+            PTO_HOST_LOG_ERROR("URMA", "MegaMoE SharedPool: SQ/CQ resources are invalid or alias across AIVs");
             return false;
         }
         return true;
