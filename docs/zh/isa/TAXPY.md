@@ -99,4 +99,4 @@ CPU_SIM 的 `half`/`half` 路径先将乘积舍入为 `half`，再与 `dst` 相�
 TAXPY(dstTile, srcTile, scalar);
 ```
 
-完整ST示例见 `tests/npu/a5/src/st/testcase/taxpy/`（A5）、`tests/npu/a2a3/src/st/testcase/taxpy/`（A2/A3）、`tests/npu/kirin9030/src/st/testcase/taxpy/`（Kirin9030）及 `tests/cpu/st/testcase/taxpy/`（CPU参考实现）。
+完整ST示例见 `tests/npu/a5/src/st/testcase/taxpy/`（A5）、`tests/npu/a2a3/src/st/testcase/taxpy/`（A2/A3）及 `tests/cpu/st/testcase/taxpy/`（CPU参考实现）。

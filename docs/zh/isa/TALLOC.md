@@ -81,8 +81,6 @@ struct TPipe;
     - `TileSplitAxis::TILE_NO_SPLIT`：不应用子向量偏移。
     - `TileSplitAxis::TILE_UP_DOWN`：向量子块映射到上下两个行半区。
     - `TileSplitAxis::TILE_LEFT_RIGHT`：向量子块映射到左右两个列半区。
-- **A6切分行为**：
-    - 仅支持 `TileSplitAxis::TILE_NO_SPLIT`，因为 A6 硬件只支持一个 AIC 与一个 AIV 通信。
 - **同步**：
     - 空闲空间等待是稀疏的，并由 `Pipe::SyncPeriod` 控制。
     - `TALLOC` 不记录数据就绪；写入槽位后使用 `TPUSH(Pipe&, GlobalData&)`。

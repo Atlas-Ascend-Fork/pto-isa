@@ -4,7 +4,6 @@
 
 A5 NPU 的 `TPipe` 控制通路支持 V2C 的 OR/AND 谓词归约与 C2V 标量广播。
 `CtrlPipeConfig` 可选择参与的 AIV，并独立启用或禁用前向和反向依赖。
-共享的 A6 后端仅支持 AIV0。控制 FIFO 按消息释放槽位，不使用数据 FIFO 的批量释放规则。
 控制通路的模板参数、存储布局及生命周期约定见
 [标量控制 FIFO](../../../tests/npu/a5/src/st/testcase/tpushpop_ctrl/README.md)；下文的数据 Tile 约束仍适用于数据 FIFO。
 
@@ -74,8 +73,6 @@ PTO_INTERNAL void TFREE_IMPL(Pipe &pipe)
 
 ## 约束
 
-- **A6切分行为**：
-    - 仅支持 `TileSplitAxis::TILE_NO_SPLIT`，因为 A6 硬件只支持一个 AIC 与一个 AIV 通信。
 - **TileData流程**：
     - 当弹出的FIFO槽位中的数据不再需要时，使用 `TFREE(Pipe&)`。
     - 搭配使用TPUSH/TPOP/TFREE实现核间同步和数据传输，数据传输时推入的tileshape和弹出的tileshape的大小比例关系是1:1或者1:2。
