@@ -67,7 +67,7 @@ PTO_INST RecordEvent TDEQUANT(TileDataDst &dst, TileDataSrc &src, TileDataPara &
 
 TDEQUANT在向量流水线（`PIPE_V`）上执行，无需 `tmp` scratch Tile（与 `TQUANT` 在Atlas A2/A3 训练系列产品/Atlas A2/A3 推理系列产品上的5阶段类型转换链不同）：
 
-1. **加载并解包 `src`**：`S8` 经 `UNPK4_B8`、`S16` 经 `UNPK_B16` 解包，再 `vcvt` 转为FP32（kirinX90上 `S8` 走 `US_B8` + 交错路径）。
+1. **加载并解包 `src`**：`S8` 经 `UNPK4_B8`、`S16` 经 `UNPK_B16` 解包，再 `vcvt` 转为FP32。
 2. **广播加载参数**：`scale`、`offset` 经 `vlds ... BRC_B32` 以32字节块广播到整行。
 3. **计算**：`vsub(dst, src, offset)` 后 `vmul(dst, dst, scale)`，即先去偏移、再反缩放。
 

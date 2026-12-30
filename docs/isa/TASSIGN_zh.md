@@ -56,17 +56,17 @@ PTO_INST void TASSIGN(T& obj);
 
 内存空间、容量和对齐由Tile的 `TileType`（即 `Loc` 模板参数）自动确定：
 
-| TileType | 内存空间 | 容量 （Atlas A2/A3 训练系列产品/Atlas A2/A3 推理系列产品） | 容量 (Ascend 950PR/Ascend 950DT) | 容量 (Kirin9030) | 容量 (KirinX90) | 对齐 |
-|----------|----------|-------------|-----------|------------------|-----------------|------|
-| Vec | UB | 192KB | 256KB | 128KB | 128KB | 32Byte |
-| Mat | L1 | 512KB | 512KB | 512KB | 1024KB | 32Byte |
-| Left | L0A | 64KB | 64KB | 32KB | 64KB | 32Byte |
-| Right | L0B | 64KB | 64KB | 32KB | 64KB | 32Byte |
-| Acc | L0C | 128KB | 256KB | 64KB | 128KB | 32Byte |
-| Bias | Bias | 1KB | 4KB | 1KB | 1KB | 32Byte |
-| Scaling | FBuffer | 2KB | 4KB | 7KB | 6KB | 32Byte |
-| ScaleLeft | L0A | N/A | 4KB | N/A | N/A | 32Byte |
-| ScaleRight | L0B | N/A | 4KB | N/A | N/A | 32Byte |
+| TileType | 内存空间 | 容量 （Atlas A2/A3 训练系列产品/Atlas A2/A3 推理系列产品） | 容量 (Ascend 950PR/Ascend 950DT) | 对齐 |
+|----------|----------|-------------|-----------|------|
+| Vec | UB | 192KB | 256KB | 32Byte |
+| Mat | L1 | 512KB | 512KB | 32Byte |
+| Left | L0A | 64KB | 64KB | 32Byte |
+| Right | L0B | 64KB | 64KB | 32Byte |
+| Acc | L0C | 128KB | 256KB | 32Byte |
+| Bias | Bias | 1KB | 4KB | 32Byte |
+| Scaling | FBuffer | 2KB | 4KB | 32Byte |
+| ScaleLeft | L0A | N/A | 4KB | 32Byte |
+| ScaleRight | L0B | N/A | 4KB | 32Byte |
 
 在 NPU 目标上，容量可通过编译标志 `-D` 覆盖（如 `-DPTO_UBUF_SIZE_BYTES=262144`）。详见 `include/pto/common/buffer_limits.hpp`。
 

@@ -1,6 +1,6 @@
 # THISTOGRAM
 
-> **实现状态**：THISTOGRAM已在Ascend 950PR/Ascend 950DT、Kirin9030后端及CPU仿真（`__CPU_SIM`）上提供C++内建实现，并已登记到虚拟ISA索引（`PTOISA`、`isa/README`、`manifest.yaml`、指令族矩阵 `appendix-d` 及mkdocs导航）。仅Ascend 950PR/Ascend 950DT / Kirin9030 / CPU仿真可用（Atlas A2/A3 训练系列产品/Atlas A2/A3 推理系列产品不支持）；尚无公开字节码编码。
+> **实现状态**：THISTOGRAM已在Ascend 950PR/Ascend 950DT后端及CPU仿真（`__CPU_SIM`）上提供C++内建实现，并已登记到虚拟ISA索引（`PTOISA`、`isa/README`、`manifest.yaml`、指令族矩阵 `appendix-d` 及mkdocs导航）。仅Ascend 950PR/Ascend 950DT / CPU仿真可用（Atlas A2/A3 训练系列产品/Atlas A2/A3 推理系列产品不支持）；尚无公开字节码编码。
 
 ## 简介
 
@@ -41,7 +41,7 @@ $$
 
 ## C++内建接口
 
-声明于 `include/pto/common/pto_instr.hpp`，在Ascend 950PR/Ascend 950DT / Kirin9030 / CPU仿真下可用（`PTO_NPU_ARCH_A5 || PTO_NPU_ARCH_KIRIN9030 || __CPU_SIM`）。`HistByte` 枚举定义于 `include/pto/common/type.hpp`。
+声明于 `include/pto/common/pto_instr.hpp`，在Ascend 950PR/Ascend 950DT / CPU仿真下可用（`PTO_NPU_ARCH_A5 || __CPU_SIM`）。`HistByte` 枚举定义于 `include/pto/common/type.hpp`。
 > 公共包含头为 `<pto/pto-inst.hpp>`，内部声明位于 `pto/common/pto_instr.hpp`。
 
 ```cpp
@@ -101,8 +101,8 @@ THISTOGRAM在向量流水线（`PIPE_V`）上执行：
 | `dst` 为 `uint32_t` 且行主序 | 所有目标 | 256桶计数宽度与存储布局 |
 | `src` ∈ {`uint16_t`， `uint32_t`} 且行主序 | 所有目标 | 字节提取路径 |
 | `idx` 为 `uint8_t` | 所有目标 | 过滤字节字宽 |
-| `uint16` 源：`idx` 为DN（ColMajor + NoneBox）且1列 | Ascend 950PR/Ascend 950DT / Kirin9030 / CPU | 单字节/行广播匹配 |
-| `uint32` 源：`idx` 行主序，行数 $=3-k$，列数 $=$ 源列数 | Ascend 950PR/Ascend 950DT / Kirin9030 / CPU | 级联过滤所需索引行 |
+| `uint16` 源：`idx` 为DN（ColMajor + NoneBox）且1列 | Ascend 950PR/Ascend 950DT / CPU | 单字节/行广播匹配 |
+| `uint32` 源：`idx` 行主序，行数 $=3-k$，列数 $=$ 源列数 | Ascend 950PR/Ascend 950DT / CPU | 级联过滤所需索引行 |
 | `uint16` 源仅允许 `BYTE_0` / `BYTE_1` | 所有目标 | `uint16` 仅2字节 |
 | `dst` 每行256桶 | 所有目标 | 字节取值空间0–255 |
 

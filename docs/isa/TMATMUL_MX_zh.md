@@ -8,8 +8,8 @@
 
 带额外缩放Tile的矩阵乘法 (GEMM)，用于支持目标上的混合精度/量化矩阵乘法。
 
-该指令目前仅在 Ascend 950PR/Ascend 950DT 和 Ascend 960 上实现（参见
-`include/pto/npu/a5/TMatmul.hpp` 和 `include/pto/npu/a6/TMatmul.hpp`）。
+该指令目前仅在 Ascend 950PR/Ascend 950DT 上实现（参见
+`include/pto/npu/a5/TMatmul.hpp`）。
 带 `cInMatrix` 的累加重载为原地累加：`cOutMatrix` 和 `cInMatrix` 必须指向同一个累加器 Tile，运算结果写回该 Tile。
 
 ## 数学语义
