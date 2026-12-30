@@ -50,7 +50,7 @@ PTO_INST RecordEvent TMATMUL(TileRes &cMatrix, TileLeft &aMatrix, TileRight &bMa
 
 ## 约束
 
-- **Acc 步幅约束（CPU、Atlas A2/A3 训练系列产品/Atlas A2/A3 推理系列产品、Ascend 950PR/Ascend 950DT、Ascend 960 和 Kirin9030）**：
+- **Acc 步幅约束（CPU、Atlas A2/A3 训练系列产品/Atlas A2/A3 推理系列产品、Ascend 950PR/Ascend 950DT）**：
   `mad` 写回累加器块列时的间距是 `ceil16(m)` 行，其中 `m` 是该指令收到的行数；
   而读取该区域的一方按 Tile 的 `Rows` 推导间距。两者必须一致：
     - `((m + 15) / 16) * 16 == TileRes::Rows`，其中 `TMATMUL` 的 `m` 为 `TileLeft::ValidRow`，
